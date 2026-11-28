@@ -164,6 +164,7 @@ int redirectInput(char *inputFile) {
     if (dup2(fd, STDIN_FILENO) < 0) {
         perror("Failed to redirect stdin");
         close(fd);
+        return -1;
     }
     close(fd);
     return 0;
@@ -185,23 +186,35 @@ int executePipeline(Command commands[], int cmdNum) {
     for (int i = 0; i < pipeCount; i++) {
         if (pipe(pipes[i]) < 0) {
             perror("Pipe creation failed");
+            for (int j = 0; j < pipeCount; j++) {
+                if (pipes[j] != NULL) {
+                    close(pipes[j][0]);
+                    close(pipes[j][1]);
+                }
+            }
             return -1;
         }
     }
 
     // Create a child process for each command, cofigure I/O, and execute
     for (int i = 0; i < cmdNum; i++) {
-        children[i] == fork();
+        children[i] = fork();
 
         // Current child process
         if (children[i] == 0) {
             signal(SIGINT, SIG_DFL);
 
             if (i > 0) {
-                dup2(pipes[i - 1][0], STDIN_FILENO);
+                if (dup2(pipes[i - 1][0], STDIN_FILENO) < 0) {
+                    perror("pipe redirection failed");
+                    return - 1;
+                }
             }
             if (i < cmdNum - 1) {
-                dup2(pipes[i][1], STDOUT_FILENO);
+                if (dup2(pipes[i][1], STDOUT_FILENO) < 0) {
+                    perror("pipe redirection failed");
+                    return - 1;
+                }
             }
 
             // Close open file descriptors in child
@@ -227,8 +240,25 @@ int executePipeline(Command commands[], int cmdNum) {
             perror("Program execution failed");
             _exit(EXIT_FAILURE);
 
-        } else if (children[i] < 0) {
+        } else if (children[i] < 0) { 
+            // Fork Failure
             perror("Fork failed");
+            
+            // Close open file descriptors on fork failure
+            for (int j = 0; j < pipeCount; j++) {
+                close(pipes[j][0]);
+                close(pipes[j][1]);
+            }
+            // Wait for successfully forked children on fork failure
+            for (int c = 0; c < i; c++) {
+                while(waitpid(children[c], &status, 0) == -1) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    perror("waitpid failed");
+                    break;
+                }
+            }
             return -1;
         }
     }
