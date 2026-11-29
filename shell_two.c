@@ -35,7 +35,7 @@ int executeInternalCommand(Command command);
  *
  * (1) Internal commands Exit and cd
  * (2) Executes an external program with command line arguments
- * (3) Input and output file redirextion
+ * (3) Input and output file redirection
  * (4) Multiple-command pipelines
  * (5) SIGINT handling
  *
@@ -78,7 +78,7 @@ int main(void)
         };
         buffer[strcspn(buffer, "\n")] = '\0'; // Remove NewLine
 
-        Command commands[MAX_COMMANDS];
+        Command commands[MAX_COMMANDS + 1];
         int cmdNum = parseCommands(buffer, commands);
 
         if (cmdNum <= 0)
@@ -123,14 +123,14 @@ int parseCommands(char *buffer, Command commands[])
     {
         if (strcmp(token, "|") == 0)
         {
-            if (cmdIndex >= MAX_COMMANDS)
+            if (cmdIndex >= MAX_COMMANDS - 1)
             {
                 fprintf(stderr, "Too many commands\n");
                 return -1;
             }
             if (argIndex == 0)
             {
-                fprintf(stderr, "Missing command before pipe\n");
+                fprintf(stderr, "Missing command\n");
                 return -1;
             }
             commands[cmdIndex].args[argIndex] = NULL;
@@ -140,11 +140,17 @@ int parseCommands(char *buffer, Command commands[])
             commands[cmdIndex].outputFile = NULL;
         }
         else if (strcmp(token, "<") == 0)
-        {
+        {   
+            if (argIndex == 0) {
+                fprintf(stderr, "Missing command\n");
+            }
             char *inputFile = strtok(NULL, " \t\n");
-            if (inputFile == NULL)
+            if (inputFile == NULL ||
+                strcmp(inputFile, "|") == 0 ||
+                strcmp(inputFile, "<") == 0 ||
+                strcmp(inputFile, ">") == 0)
             {
-                fprintf(stderr, "Missing input filename\n");
+                fprintf(stderr, "Missing or invalid input filename\n");
                 return -1;
             }
             commands[cmdIndex].inputFile = inputFile;
@@ -152,9 +158,12 @@ int parseCommands(char *buffer, Command commands[])
         else if (strcmp(token, ">") == 0)
         {
             char *outputFile = strtok(NULL, " \t\n");
-            if (outputFile == NULL)
+            if (outputFile == NULL ||
+                strcmp(outputFile, "|") == 0 ||
+                strcmp(outputFile, "<") == 0 ||
+                strcmp(outputFile, ">") == 0)
             {
-                fprintf(stderr, "Missing output filename\n");
+                fprintf(stderr, "Missing or invalid output filename\n");
                 return -1;
             }
             commands[cmdIndex].outputFile = outputFile;
@@ -170,6 +179,11 @@ int parseCommands(char *buffer, Command commands[])
             argIndex++;
         }
         token = strtok(NULL, " \t\n");
+    }
+    if (argIndex == 0)
+    {
+        fprintf(stderr, "Missing command\n");
+        return -1;
     }
     commands[cmdIndex].args[argIndex] = NULL;
 
@@ -296,7 +310,7 @@ int executePipeline(Command commands[], int cmdNum)
         }
     }
 
-    // Create a child process for each command, cofigure I/O, and execute
+    // Create a child process for each command, configure I/O, and execute
     for (int i = 0; i < cmdNum; i++)
     {
         children[i] = fork();
