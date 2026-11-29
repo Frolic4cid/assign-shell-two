@@ -26,6 +26,8 @@ int parseCommands(char *buffer, Command commands[]);
 int redirectInput(char *inputFile);
 int redirectOutput(char *outputFile);
 int executePipeline(Command commands[], int cmdNum);
+int isInternalCommand(Command command);
+int executeInternalCommand(Command command);
 void debugPrint(char **args, char *inputFile, char *outputFile);
 void testPrint(Command commands[], int cmdNum);
 
@@ -68,35 +70,14 @@ int main(int argc, char *argv[]){
 
         Command commands[MAX_COMMANDS];
         int cmdNum = parseCommands(buffer, commands);
-        
-        //** Internal Command **
-        if (commands[0].args[0] == NULL) {
-            continue; // No command entered, prompt again
-        }
-        if(strcmp(commands[0].args[0],"exit")==0){
-            break;
-        }
-        if(strcmp(commands[0].args[0],"cd")==0){
-            char *directory;
 
-            //I wanted it to return home like linux normally does when you type cd with no arguments or cd ~
-            if(commands[0].args[1]==NULL || strcmp(commands[0].args[1],"~")==0){
-                directory = getenv("HOME");
-            } else {
-                directory = commands[0].args[1];
-            }
-
-            if (directory == NULL) {
-                fprintf(stderr, "cd: HOME not set\n");
-                continue;
-            }
-
-            if(chdir(directory)!=0){
-                perror("cd failed");
-            }
+        if (cmdNum <= 0) {
             continue;
+        } else if (cmdNum == 1 && isInternalCommand(commands[0])) {
+            executeInternalCommand(commands[0]);
+        } else {
+            executePipeline(commands, cmdNum);
         }
-    
 
      }
     return 0;
@@ -170,10 +151,47 @@ int redirectInput(char *inputFile) {
     return 0;
 }
 
+int isInternalCommand(Command command) {
+    if (strcmp(command.args[0], "cd") == 0 || strcmp(command.args[0], "exit") == 0) {
+        return 1;
+    } else {
+        return 0;
+    }
+}
+
+int executeInternalCommand(Command command) {
+    if (command.args[0] == NULL) {
+        return -1; // No command entered
+    }
+    if(strcmp(command.args[0],"exit")==0){
+        _exit(EXIT_SUCCESS);
+    }
+    if(strcmp(command.args[0],"cd")==0){
+        char *directory;
+
+        //I wanted it to return home like linux normally does when you type cd with no arguments or cd ~
+        if(command.args[1]==NULL || strcmp(command.args[1],"~")==0){
+            directory = getenv("HOME");
+        } else {
+            directory = command.args[1];
+        }
+        if (directory == NULL) {
+            fprintf(stderr, "cd: HOME not set\n");
+            return -1;
+        }
+        if(chdir(directory)!=0){
+            perror("cd failed");
+            return -1;
+        }
+        return 0;
+    }
+}
+
 // Piping and command execution function
 int executePipeline(Command commands[], int cmdNum) {
 
     if (cmdNum < 1 || cmdNum > MAX_COMMANDS) {
+        printf(errno, "Incorrect number of commands");
         return -1;
     }
 
@@ -186,12 +204,11 @@ int executePipeline(Command commands[], int cmdNum) {
     for (int i = 0; i < pipeCount; i++) {
         if (pipe(pipes[i]) < 0) {
             perror("Pipe creation failed");
-            for (int j = 0; j < pipeCount; j++) {
-                if (pipes[j] != NULL) {
-                    close(pipes[j][0]);
-                    close(pipes[j][1]);
-                }
+            for (int j = 0; j < i; j++) {
+                close(pipes[j][0]);
+                close(pipes[j][1]);
             }
+            perror("Piping failed");
             return -1;
         }
     }
@@ -207,13 +224,13 @@ int executePipeline(Command commands[], int cmdNum) {
             if (i > 0) {
                 if (dup2(pipes[i - 1][0], STDIN_FILENO) < 0) {
                     perror("pipe redirection failed");
-                    return - 1;
+                    _exit(EXIT_FAILURE);
                 }
             }
             if (i < cmdNum - 1) {
                 if (dup2(pipes[i][1], STDOUT_FILENO) < 0) {
                     perror("pipe redirection failed");
-                    return - 1;
+                    _exit(EXIT_FAILURE);
                 }
             }
 
@@ -235,15 +252,21 @@ int executePipeline(Command commands[], int cmdNum) {
                 }
             }
 
-            execvp(commands[i].args[0], commands[i].args);
-
-            perror("Program execution failed");
-            _exit(EXIT_FAILURE);
+            // Check for and run internal commands in child
+            if(isInternalCommand(commands[i])) {
+                if (executeInternalCommand(commands[i]) < 0) {
+                    _exit(EXIT_FAILURE);
+                }
+            } else { // Otherwise run external command in child
+                execvp(commands[i].args[0], commands[i].args);
+                perror("Program execution failed"); //Execvp returns on failure
+                _exit(EXIT_FAILURE);
+            }
 
         } else if (children[i] < 0) { 
             // Fork Failure
             perror("Fork failed");
-            
+
             // Close open file descriptors on fork failure
             for (int j = 0; j < pipeCount; j++) {
                 close(pipes[j][0]);
