@@ -78,7 +78,7 @@ int main(void)
         };
         buffer[strcspn(buffer, "\n")] = '\0'; // Remove NewLine
 
-        Command commands[MAX_COMMANDS + 1];
+        Command commands[MAX_COMMANDS];
         int cmdNum = parseCommands(buffer, commands);
 
         if (cmdNum <= 0)
@@ -140,10 +140,7 @@ int parseCommands(char *buffer, Command commands[])
             commands[cmdIndex].outputFile = NULL;
         }
         else if (strcmp(token, "<") == 0)
-        {   
-            if (argIndex == 0) {
-                fprintf(stderr, "Missing command\n");
-            }
+        {
             char *inputFile = strtok(NULL, " \t\n");
             if (inputFile == NULL ||
                 strcmp(inputFile, "|") == 0 ||
