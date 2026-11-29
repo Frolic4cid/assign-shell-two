@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <sys/types.h>
-#include <wait.h>
+#include <sys/wait.h>
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
@@ -13,7 +13,7 @@
 #define MAX_COMMANDS 10
 
 struct command {
-        char *args[MAX_ARGS];
+        char *args[MAX_ARGS + 1];
         char *inputFile;
         char *outputFile;
 };
@@ -28,17 +28,18 @@ int redirectOutput(char *outputFile);
 int executePipeline(Command commands[], int cmdNum);
 int isInternalCommand(Command command);
 int executeInternalCommand(Command command);
-void debugPrint(char **args, char *inputFile, char *outputFile);
-void testPrint(Command commands[], int cmdNum);
 
 /***********************************************************************
  * This starter shell implements a simple shell that implements:
  * 
- * (1) An internal EXIT command that exits the shell.
+ * (1) Internal commands Exit and cd
  * (2) Executes an external program with command line arguments
+ * (3) Input and output file redirextion
+ * (4) Multiple-command pipelines
+ * (5) SIGINT handling
  * 
  ***********************************************************************/
-int main(int argc, char *argv[]){
+int main(void){
     char buffer[BSIZE];
 
     //Set up the SIGINT handler
@@ -66,7 +67,7 @@ int main(int argc, char *argv[]){
                 }
             }
         };
-        buffer[(strlen(buffer)-1)]='\0';  //Remove NewLine
+        buffer[strcspn(buffer, "\n")] = '\0';  //Remove NewLine
 
         Command commands[MAX_COMMANDS];
         int cmdNum = parseCommands(buffer, commands);
@@ -91,30 +92,55 @@ void sigint_handler(int sig) {
 
 // Parse command line arguments and identify IO redirection
 int parseCommands(char *buffer, Command commands[]) {
-    char *token = strtok(buffer," \n");
+    char *token = strtok(buffer," \t\n");
+    if (token == NULL) {
+        return 0;
+    }
 
     int cmdIndex = 0;
     int argIndex = 0;
     commands[cmdIndex].inputFile = NULL;
     commands[cmdIndex].outputFile = NULL;
 
-       // Tokenization of the input command into arguments
+    // Tokenizing input to create an array of individual commands and arguments
     while (token != NULL) {
         if (strcmp(token, "|") == 0) {
+            if (cmdIndex >= MAX_COMMANDS) {
+                fprintf(stderr, "Too many commands\n");
+                return -1;
+            }
+            if (argIndex == 0) {
+                fprintf(stderr, "Missing command before pipe\n");
+                return -1;
+            }
             commands[cmdIndex].args[argIndex] = NULL;
             cmdIndex++;
             argIndex = 0;
             commands[cmdIndex].inputFile = NULL;
             commands[cmdIndex].outputFile = NULL;
         } else if (strcmp(token, "<") == 0) {
-            commands[cmdIndex].inputFile = strtok(NULL, " ");
+            char *inputFile = strtok(NULL, " \t\n");
+            if (inputFile == NULL) {
+                fprintf(stderr, "Missing input filename\n");
+                return -1;
+            }
+            commands[cmdIndex].inputFile = inputFile;
         } else if (strcmp(token, ">") == 0) {
-            commands[cmdIndex].outputFile = strtok(NULL, " ");
+            char *outputFile = strtok(NULL, " \t\n");
+            if (outputFile == NULL) {
+                fprintf(stderr, "Missing output filename\n");
+                return -1;
+            }
+            commands[cmdIndex].outputFile = outputFile;
         } else {
+            if (argIndex >= MAX_ARGS) {
+                fprintf(stderr, "Too many arguments\n");
+                return -1;
+            }
             commands[cmdIndex].args[argIndex] = token;
             argIndex++;
         }
-        token = strtok(NULL, " ");
+        token = strtok(NULL, " \t\n");
     }
     commands[cmdIndex].args[argIndex] = NULL;
 
@@ -152,6 +178,9 @@ int redirectInput(char *inputFile) {
 }
 
 int isInternalCommand(Command command) {
+    if(command.args[0] == NULL) {
+        return 0;
+    }
     if (strcmp(command.args[0], "cd") == 0 || strcmp(command.args[0], "exit") == 0) {
         return 1;
     } else {
@@ -185,13 +214,14 @@ int executeInternalCommand(Command command) {
         }
         return 0;
     }
+    return -1;
 }
 
 // Piping and command execution function
 int executePipeline(Command commands[], int cmdNum) {
 
     if (cmdNum < 1 || cmdNum > MAX_COMMANDS) {
-        printf(errno, "Incorrect number of commands");
+        fprintf(stderr, "Incorrect number of commands\n");
         return -1;
     }
 
@@ -208,7 +238,6 @@ int executePipeline(Command commands[], int cmdNum) {
                 close(pipes[j][0]);
                 close(pipes[j][1]);
             }
-            perror("Piping failed");
             return -1;
         }
     }
@@ -257,6 +286,7 @@ int executePipeline(Command commands[], int cmdNum) {
                 if (executeInternalCommand(commands[i]) < 0) {
                     _exit(EXIT_FAILURE);
                 }
+                _exit(EXIT_SUCCESS);
             } else { // Otherwise run external command in child
                 execvp(commands[i].args[0], commands[i].args);
                 perror("Program execution failed"); //Execvp returns on failure
@@ -303,35 +333,4 @@ int executePipeline(Command commands[], int cmdNum) {
         }
     }
     return 0;
-}
-
-void debugPrint(char **args, char *inputFile, char *outputFile) {
-    printf("Arguments:\n");
-    for (int i = 0; args[i] != NULL; i++) {
-        printf("args[%d]: %s\n", i, args[i]);
-    }
-    if (inputFile != NULL) {
-        printf("Input File: %s\n", inputFile);
-    }
-    if (outputFile != NULL) {
-        printf("Output File: %s\n", outputFile);
-    }
-}
-
-void testPrint(Command commands[], int cmdNum) {
-    int cmdIndex = 0;
-    printf("Num commands: %d\n", cmdNum);
-
-    while (cmdIndex < cmdNum) {
-        for (int i = 0; commands[cmdIndex].args[i] != NULL; i++) {
-            printf("Command[%d] args[%d]: %s\n", cmdIndex, i, commands[cmdIndex].args[i]);
-        }
-        if (commands[cmdIndex].inputFile != NULL) {
-            printf("Input File: %s\n", commands[cmdIndex].inputFile);
-        }
-        if (commands[cmdIndex].outputFile != NULL) {
-            printf("Output File: %s\n", commands[cmdIndex].outputFile);
-        }
-        cmdIndex++;
-    }
 }
